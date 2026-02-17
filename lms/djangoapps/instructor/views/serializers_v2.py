@@ -131,7 +131,7 @@ class CourseInformationSerializerV2(serializers.Serializer):
             tabs.append({
                 'tab_id': 'bulk_email',
                 'title': _('Bulk Email'),
-                'url': f'{mfe_base_url}/instructor/{str(course_key)}/bulk_email',
+                'url': f'{settings.COMMUNICATIONS_MICROFRONTEND_URL}/courses/{str(course_key)}/bulk_email',
                 'sort_order': 100,
             })
 

@@ -8,6 +8,7 @@ from urllib.parse import urlencode
 from uuid import uuid4
 
 import ddt
+from django.test import override_settings
 from django.urls import NoReverseMatch
 from django.urls import reverse
 from opaque_keys import InvalidKeyError
@@ -386,6 +387,22 @@ class CourseMetadataViewTest(SharedModuleStoreTestCase):
         tab_ids = [tab['tab_id'] for tab in tabs]
 
         self.assertNotIn('bulk_email', tab_ids)
+
+    @patch('lms.djangoapps.instructor.views.serializers_v2.is_bulk_email_feature_enabled')
+    @override_settings(COMMUNICATIONS_MICROFRONTEND_URL='http://localhost:1984')
+    def test_bulk_email_tab_url_uses_communications_mfe(self, mock_bulk_email_enabled):
+        """
+        Test that the bulk_email tab URL uses COMMUNICATIONS_MICROFRONTEND_URL,
+        not INSTRUCTOR_MICROFRONTEND_URL.
+        """
+        mock_bulk_email_enabled.return_value = True
+
+        tabs = self._get_tabs_from_response(self.staff)
+        bulk_email_tab = next((tab for tab in tabs if tab['tab_id'] == 'bulk_email'), None)
+
+        self.assertIsNotNone(bulk_email_tab)
+        expected_url = f'http://localhost:1984/courses/{self.course.id}/bulk_email'
+        self.assertEqual(bulk_email_tab['url'], expected_url)
 
     def test_tabs_have_sort_order(self):
         """
