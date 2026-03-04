@@ -1,7 +1,6 @@
 """Url configuration for the auth module."""
 
-from django.urls import include
-from django.urls import path, re_path
+from django.urls import include, path, re_path
 
 from .views import (
     IdPRedirectView,
@@ -26,7 +25,5 @@ urlpatterns = [
         name='custom_disconnect_json_individual'
     ),
     path('auth/', include('social_django.urls', namespace='social')),
-    path('auth/saml/v0/', include('common.djangoapps.third_party_auth.samlproviderconfig.urls')),
-    path('auth/saml/v0/', include('common.djangoapps.third_party_auth.samlproviderdata.urls')),
     path('auth/saml/v0/', include('common.djangoapps.third_party_auth.saml_configuration.urls')),
 ]
