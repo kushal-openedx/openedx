@@ -19,20 +19,17 @@ from __future__ import annotations
 from io import StringIO
 import logging
 import os
-from datetime import datetime
-from tempfile import mkdtemp, NamedTemporaryFile
+from tempfile import NamedTemporaryFile
 import json
 import shutil
 
 from django.core.files.base import ContentFile
 from django.contrib.auth import get_user_model
 from django.core.serializers.json import DjangoJSONEncoder
-from django.conf import settings
 from celery import shared_task
 from celery.utils.log import get_task_logger
 from celery_utils.logged_task import LoggedTask
 from django.core.files import File
-from django.utils.text import slugify
 from edx_django_utils.monitoring import (
     set_code_owner_attribute,
     set_code_owner_attribute_from_module,
@@ -58,9 +55,7 @@ from openedx_events.content_authoring.signals import (
     LIBRARY_CONTAINER_UPDATED
 )
 from openedx_content import api as content_api
-from openedx_content.api import create_zip_file as create_lib_zip_file
 from openedx_content.models_api import DraftChangeLog, PublishLog
-from path import Path
 from user_tasks.models import UserTaskArtifact
 from user_tasks.tasks import UserTask, UserTaskStatus
 from xblock.fields import Scope
@@ -76,6 +71,7 @@ from xmodule.modulestore.mixed import MixedModuleStore
 from cms.djangoapps.contentstore.storage import course_import_export_storage
 
 from . import api
+from .api import create_library_v2_zip
 from .models import ContentLibraryBlockImportTask
 
 log = logging.getLogger(__name__)
@@ -506,30 +502,6 @@ def _copy_overrides(
                 dest_block=store.get_item(dest_child_key),
             )
     store.update_item(dest_block, user_id)
-
-
-def create_library_v2_zip(library_key: LibraryLocatorV2, user: User) -> tuple:
-    """
-    Create a zip backup of a v2 library and return ``(temp_dir, zip_file_path)``.
-
-    The caller is responsible for cleaning up ``temp_dir`` when done.
-
-    Args:
-        library_key: LibraryLocatorV2 identifying the library to export.
-        user: User object passed to the backup API.
-
-    Returns:
-        A tuple of ``(temp_dir as Path, zip_file_path as str)``.
-    """
-    root_dir = Path(mkdtemp())
-    sanitized_lib_key = str(library_key).replace(":", "-")
-    sanitized_lib_key = slugify(sanitized_lib_key, allow_unicode=True)
-    timestamp = datetime.now().strftime("%Y-%m-%d-%H%M%S")
-    filename = f'{sanitized_lib_key}-{timestamp}.zip'
-    file_path = os.path.join(root_dir, filename)
-    origin_server = getattr(settings, 'CMS_BASE', None)
-    create_lib_zip_file(lp_key=str(library_key), path=file_path, user=user, origin_server=origin_server)
-    return root_dir, file_path
 
 
 class LibraryBackupTask(UserTask):  # pylint: disable=abstract-method

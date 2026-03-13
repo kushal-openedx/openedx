@@ -1,6 +1,7 @@
 """
 Python API for working with content libraries
 """
+from .backup import *
 from .block_metadata import *
 from .collections import *
 from .container_metadata import *
