@@ -3,6 +3,7 @@ Content libraries data classes related to XBlocks/Components.
 """
 from __future__ import annotations
 from dataclasses import dataclass
+from datetime import datetime
 
 from django.utils.translation import gettext as _
 from opaque_keys.edx.locator import LibraryUsageLocatorV2
@@ -15,6 +16,7 @@ from .libraries import (
 __all__ = [
     "LibraryXBlockMetadata",
     "LibraryXBlockStaticFile",
+    "LibraryComponentDraftHistoryEntry",
 ]
 
 
@@ -62,6 +64,17 @@ class LibraryXBlockMetadata(PublishableItem):
             tags_count=tags.get(str(usage_key), 0),
             can_stand_alone=component.publishable_entity.can_stand_alone,
         )
+
+
+@dataclass(frozen=True)
+class LibraryComponentDraftHistoryEntry:
+    """
+    One entry in the draft change history of a library component.
+    """
+    changed_by: object       # AUTH_USER_MODEL instance or None
+    changed_at: datetime
+    title: str               # title at time of change
+    action: str              # "edited" | "renamed"
 
 
 @dataclass(frozen=True)

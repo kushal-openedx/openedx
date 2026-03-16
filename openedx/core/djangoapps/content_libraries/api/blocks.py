@@ -58,7 +58,7 @@ from .exceptions import (
     InvalidNameError,
     LibraryBlockAlreadyExists,
 )
-from .block_metadata import LibraryXBlockMetadata, LibraryXBlockStaticFile
+from .block_metadata import LibraryComponentDraftHistoryEntry, LibraryXBlockMetadata, LibraryXBlockStaticFile
 from .containers import (
     create_container,
     get_container,
@@ -98,6 +98,7 @@ __all__ = [
     "add_library_block_static_asset_file",
     "delete_library_block_static_asset_file",
     "publish_component_changes",
+    "get_library_component_draft_history",
 ]
 
 
@@ -189,6 +190,37 @@ def get_library_block(usage_key: LibraryUsageLocatorV2, include_collections=Fals
         associated_collections=associated_collections,
     )
     return xblock_metadata
+
+
+def get_library_component_draft_history(usage_key: LibraryUsageLocatorV2) -> list[LibraryComponentDraftHistoryEntry]:
+    """
+    Return the draft change history for a library component since its last publication,
+    ordered from most recent to oldest.
+
+    Raises ContentLibraryBlockNotFound if the component does not exist.
+    """
+    try:
+        component = get_component_from_usage_key(usage_key)
+    except ObjectDoesNotExist as exc:
+        raise ContentLibraryBlockNotFound(usage_key) from exc
+
+    records = content_api.get_entity_draft_history(component.publishable_entity)
+
+    return [
+        LibraryComponentDraftHistoryEntry(
+            changed_by=record.draft_change_log.changed_by,
+            changed_at=record.draft_change_log.changed_at,
+            title=(record.new_version or record.old_version).title,
+            action=_resolve_draft_action(record.old_version, record.new_version),
+        )
+        for record in records
+    ]
+
+
+def _resolve_draft_action(old_version, new_version) -> str:
+    if old_version and new_version and old_version.title != new_version.title:
+        return "renamed"
+    return "edited"
 
 
 def set_library_block_olx(usage_key: LibraryUsageLocatorV2, new_olx_str: str) -> ComponentVersion:
@@ -681,7 +713,6 @@ def import_staged_content_from_user_clipboard(library_key: LibraryLocatorV2, use
             staged_content_files,
             now,
         )
-
 
 def get_or_create_olx_media_type(block_type: str) -> MediaType:
     """

@@ -180,6 +180,21 @@ class LibraryXBlockMetadataSerializer(PublishableItemSerializer):
     block_type = serializers.CharField(source="usage_key.block_type")
 
 
+class LibraryComponentDraftHistoryEntrySerializer(serializers.Serializer):
+    """
+    Serializer for a single entry in the draft history of a library component.
+    """
+    changed_by = serializers.SerializerMethodField()
+    changed_at = serializers.DateTimeField(format=DATETIME_FORMAT, read_only=True)
+    title = serializers.CharField()
+    action = serializers.CharField()
+
+    def get_changed_by(self, obj) -> str | None:
+        if obj.changed_by is None:
+            return None
+        return obj.changed_by.username
+
+
 class LibraryXBlockTypeSerializer(serializers.Serializer):
     """
     Serializer for LibraryXBlockType
