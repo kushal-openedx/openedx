@@ -13,6 +13,8 @@ from django.utils.translation import gettext as _
 from edx_when.api import is_enabled_for_course
 from rest_framework import serializers
 
+from django.contrib.auth import get_user_model
+
 from common.djangoapps.course_modes.models import CourseMode
 from common.djangoapps.student.models import CourseEnrollment
 from common.djangoapps.student.roles import (
@@ -33,7 +35,11 @@ from lms.djangoapps.instructor.views.instructor_dashboard import get_analytics_d
 from openedx.core.djangoapps.django_comment_common.models import FORUM_ROLE_ADMINISTRATOR
 from xmodule.modulestore.django import modulestore
 
+from lms.djangoapps.instructor.access import ROLES
+
 from .tools import get_student_from_identifier, parse_datetime, DashboardError
+
+User = get_user_model()
 
 log = logging.getLogger(__name__)
 
@@ -487,3 +493,52 @@ class ORASummarySerializer(serializers.Serializer):
     waiting = serializers.IntegerField()
     staff = serializers.IntegerField()
     final_grade_received = serializers.IntegerField()
+
+
+class PaginationRequestSerializerV2(serializers.Serializer):
+    """
+    Base serializer for paginated list requests with optional search.
+    """
+    search = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        default='',
+        help_text="Filter by username, email, first name, or last name"
+    )
+    page = serializers.IntegerField(
+        required=False,
+        min_value=1,
+        default=1,
+        help_text="Page number (default: 1)"
+    )
+    page_size = serializers.IntegerField(
+        required=False,
+        min_value=1,
+        max_value=100,
+        default=20,
+        help_text="Number of results per page (default: 20, max: 100)"
+    )
+
+
+class UserSerializerV2(serializers.ModelSerializer):
+    """Serializer for user data in enrollment and role member lists."""
+    class Meta:
+        model = User
+        fields = ['username', 'email', 'first_name', 'last_name']
+
+
+class EnrollmentListRequestSerializerV2(PaginationRequestSerializerV2):
+    """Request serializer for the enrollment list endpoint."""
+
+
+class RoleMembersRequestSerializerV2(PaginationRequestSerializerV2):
+    """Request serializer for the role members list endpoint."""
+    rolename = serializers.CharField(
+        required=True,
+        help_text="Role name: one of 'instructor', 'staff', 'beta', 'ccx_coach'"
+    )
+
+    def validate_rolename(self, value):
+        if value not in ROLES:
+            raise serializers.ValidationError(_("Invalid role name."))
+        return value

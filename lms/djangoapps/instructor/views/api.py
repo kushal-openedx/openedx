@@ -1178,7 +1178,7 @@ class ListCourseEnrollmentsView(APIView):
         """
         course_key = CourseKey.from_string(course_id)
         course = get_course_with_access(
-            request.user, 'instructor', course_key, depth=None
+            request.user, 'staff', course_key, depth=None
         )
 
         enrollment_serializer = EnrollmentListSerializer(data=request.data)

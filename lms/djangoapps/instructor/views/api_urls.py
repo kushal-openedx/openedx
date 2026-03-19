@@ -66,6 +66,16 @@ v2_api_urls = [
         api_v2.ORASummaryView.as_view(),
         name='ora_summary'
     ),
+    re_path(
+        rf'^courses/{COURSE_ID_PATTERN}/enrollments$',
+        api_v2.CourseEnrollmentsView.as_view(),
+        name='course_enrollments'
+    ),
+    re_path(
+        rf'^courses/{COURSE_ID_PATTERN}/role_members$',
+        api_v2.RoleMembersView.as_view(),
+        name='role_members'
+    ),
 ]
 
 urlpatterns = [
