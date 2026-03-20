@@ -1168,7 +1168,7 @@ class CourseEnrollmentsView(DeveloperErrorViewMixin, APIView):
         enrollments = CourseEnrollment.objects.filter(
             course_id=course_key,
             is_active=True
-        ).select_related('user').order_by('user__username')
+        ).select_related('user', 'user__profile').order_by('user__username')
 
         if search:
             enrollments = enrollments.filter(
@@ -1192,11 +1192,11 @@ class CourseEnrollmentsView(DeveloperErrorViewMixin, APIView):
         enrollment_data = []
         for enrollment in paginated_enrollments:
             user = enrollment.user
+            full_name = getattr(user, 'profile', None) and user.profile.name or ''
             enrollment_data.append({
                 'username': user.username,
+                'full_name': full_name,
                 'email': user.email,
-                'first_name': user.first_name,
-                'last_name': user.last_name,
                 'mode': enrollment.mode,
                 'is_beta_tester': user.id in beta_tester_ids,
             })

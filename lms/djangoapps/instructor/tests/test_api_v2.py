@@ -1888,6 +1888,12 @@ class CourseEnrollmentsViewTest(SharedModuleStoreTestCase):
         enrollment = response.data['enrollments'][0]
         self.assertIn('mode', enrollment)
 
+    def test_includes_full_name_field(self):
+        self.client.force_authenticate(user=self.instructor)
+        response = self.client.get(self.url, {'page_size': 1})
+        enrollment = response.data['enrollments'][0]
+        self.assertIn('full_name', enrollment)
+
     def test_includes_is_beta_tester_field(self):
         self.client.force_authenticate(user=self.instructor)
         response = self.client.get(self.url, {'page_size': 100})
