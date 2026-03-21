@@ -161,6 +161,47 @@ class LibraryComponentDraftHistoryView(APIView):
 
 @method_decorator(non_atomic_requests, name="dispatch")
 @view_auth_classes()
+class LibraryComponentPublishHistoryView(APIView):
+    """
+    View to get the publish history of a library component as a list of publish events.
+    """
+    serializer_class = serializers.LibraryComponentPublishHistoryGroupSerializer
+
+    @convert_exceptions
+    def get(self, request, usage_key_str):
+        """
+        Get the publish history for a library component, ordered most-recent-first.
+        """
+        key = LibraryUsageLocatorV2.from_string(usage_key_str)
+        api.require_permission_for_library_key(key.lib_key, request.user, permissions.CAN_VIEW_THIS_CONTENT_LIBRARY)
+        history = api.get_library_component_publish_history(key)
+        return Response(self.serializer_class(history, many=True).data)
+
+
+@method_decorator(non_atomic_requests, name="dispatch")
+@view_auth_classes()
+class LibraryComponentPublishHistoryEntriesView(APIView):
+    """
+    View to get the individual draft change entries for a specific publish event.
+    """
+    serializer_class = serializers.LibraryComponentDraftHistoryEntrySerializer
+
+    @convert_exceptions
+    def get(self, request, usage_key_str, publish_log_uuid):
+        """
+        Get the draft change entries for a specific publish event, ordered most-recent-first.
+        """
+        key = LibraryUsageLocatorV2.from_string(usage_key_str)
+        api.require_permission_for_library_key(key.lib_key, request.user, permissions.CAN_VIEW_THIS_CONTENT_LIBRARY)
+        try:
+            entries = api.get_library_component_publish_history_entries(key, publish_log_uuid)
+        except ObjectDoesNotExist as exc:
+            raise NotFound(f"No publish event '{publish_log_uuid}' found for this component.") from exc
+        return Response(self.serializer_class(entries, many=True).data)
+
+
+@method_decorator(non_atomic_requests, name="dispatch")
+@view_auth_classes()
 class LibraryBlockAssetListView(APIView):
     """
     Views to list an existing XBlock's static asset files

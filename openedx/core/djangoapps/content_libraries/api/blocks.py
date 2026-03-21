@@ -58,7 +58,12 @@ from .exceptions import (
     InvalidNameError,
     LibraryBlockAlreadyExists,
 )
-from .block_metadata import LibraryComponentDraftHistoryEntry, LibraryXBlockMetadata, LibraryXBlockStaticFile
+from .block_metadata import (
+    LibraryComponentDraftHistoryEntry,
+    LibraryComponentPublishHistoryGroup,
+    LibraryXBlockMetadata,
+    LibraryXBlockStaticFile,
+)
 from .containers import (
     create_container,
     get_container,
@@ -99,6 +104,8 @@ __all__ = [
     "delete_library_block_static_asset_file",
     "publish_component_changes",
     "get_library_component_draft_history",
+    "get_library_component_publish_history",
+    "get_library_component_publish_history_entries",
 ]
 
 
@@ -206,21 +213,104 @@ def get_library_component_draft_history(usage_key: LibraryUsageLocatorV2) -> lis
 
     records = content_api.get_entity_draft_history(component.publishable_entity)
 
-    return [
-        LibraryComponentDraftHistoryEntry(
+    entries = []
+    for record in records:
+        version = record.new_version if record.new_version is not None else record.old_version
+        entries.append(LibraryComponentDraftHistoryEntry(
             changed_by=record.draft_change_log.changed_by,
             changed_at=record.draft_change_log.changed_at,
-            title=(record.new_version or record.old_version).title,
-            action=_resolve_draft_action(record.old_version, record.new_version),
-        )
-        for record in records
-    ]
+            title=version.title if version is not None else "",
+            action=_resolve_component_change_action(record.old_version, record.new_version),
+        ))
+    return entries
 
 
-def _resolve_draft_action(old_version, new_version) -> str:
+def _resolve_component_change_action(old_version, new_version) -> str:
     if old_version and new_version and old_version.title != new_version.title:
         return "renamed"
     return "edited"
+
+
+def get_library_component_publish_history(
+    usage_key: LibraryUsageLocatorV2,
+) -> list[LibraryComponentPublishHistoryGroup]:
+    """
+    Return the publish history of a library component as a list of groups.
+
+    Each group corresponds to one publish event (PublishLogRecord) and includes:
+    - who published and when
+    - the distinct set of contributors: users who authored draft changes between
+      the previous publish and this one (via DraftChangeLogRecord version bounds)
+
+    Groups are ordered most-recent-first. Returns [] if the component has never
+    been published.
+
+    Contributors are resolved using version bounds (old_version_num → new_version_num)
+    rather than timestamps to avoid clock-skew issues. old_version_num defaults to
+    0 for the very first publish. new_version_num is None for soft-delete publishes
+    (no PublishableEntityVersion is created on soft delete).
+    """
+    try:
+        component = get_component_from_usage_key(usage_key)
+    except ObjectDoesNotExist as exc:
+        raise ContentLibraryBlockNotFound(usage_key) from exc
+
+    entity = component.publishable_entity
+    publish_records = list(content_api.get_entity_publish_history(entity))
+
+    groups = []
+    for pub_record in publish_records:
+        # old_version is None only for the very first publish (entity had no prior published version)
+        old_version_num = pub_record.old_version.version_num if pub_record.old_version else 0
+        # new_version is None for soft-delete publishes (component deleted without a new draft version)
+        new_version_num = pub_record.new_version.version_num if pub_record.new_version else None
+
+        contributors = list(content_api.get_entity_version_contributors(
+            entity,
+            old_version_num=old_version_num,
+            new_version_num=new_version_num,
+        ))
+
+        groups.append(LibraryComponentPublishHistoryGroup(
+            publish_log_uuid=str(pub_record.publish_log.uuid),
+            published_by=pub_record.publish_log.published_by,
+            published_at=pub_record.publish_log.published_at,
+            contributors=contributors,
+            contributors_count=len(contributors),
+        ))
+
+    return groups
+
+
+def get_library_component_publish_history_entries(
+    usage_key: LibraryUsageLocatorV2,
+    publish_log_uuid: str,
+) -> list[LibraryComponentDraftHistoryEntry]:
+    """
+    Return the individual draft change entries for a specific publish event.
+
+    Called lazily when the user expands a publish event in the UI. Entries are
+    the DraftChangeLogRecords that fall between the previous publish event and
+    this one, ordered most-recent-first.
+    """
+    try:
+        component = get_component_from_usage_key(usage_key)
+    except ObjectDoesNotExist as exc:
+        raise ContentLibraryBlockNotFound(usage_key) from exc
+
+    records = content_api.get_entity_publish_history_entries(
+        component.publishable_entity, publish_log_uuid
+    )
+    entries = []
+    for r in records:
+        version = r.new_version if r.new_version is not None else r.old_version
+        entries.append(LibraryComponentDraftHistoryEntry(
+            changed_by=r.draft_change_log.changed_by,
+            changed_at=r.draft_change_log.changed_at,
+            title=version.title if version is not None else "",
+            action=_resolve_component_change_action(r.old_version, r.new_version),
+        ))
+    return entries
 
 
 def set_library_block_olx(usage_key: LibraryUsageLocatorV2, new_olx_str: str) -> ComponentVersion:

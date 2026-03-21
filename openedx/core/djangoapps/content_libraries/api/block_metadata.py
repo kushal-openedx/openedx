@@ -17,6 +17,7 @@ __all__ = [
     "LibraryXBlockMetadata",
     "LibraryXBlockStaticFile",
     "LibraryComponentDraftHistoryEntry",
+    "LibraryComponentPublishHistoryGroup",
 ]
 
 
@@ -51,6 +52,7 @@ class LibraryXBlockMetadata(PublishableItem):
             usage_key=usage_key,
             display_name=draft.title,
             created=component.created,
+            created_by=component.created_by.username if component.created_by else None,
             modified=draft.created,
             draft_version_num=draft.version_num,
             published_version_num=published.version_num if published else None,
@@ -75,6 +77,22 @@ class LibraryComponentDraftHistoryEntry:
     changed_at: datetime
     title: str               # title at time of change
     action: str              # "edited" | "renamed"
+
+
+@dataclass(frozen=True)
+class LibraryComponentPublishHistoryGroup:
+    """
+    Summary of a publish event for a library component.
+
+    Each instance represents one PublishLogRecord for the component, and
+    includes the set of contributors who authored draft changes between the
+    previous publish and this one.
+    """
+    publish_log_uuid: str
+    published_by: object          # AUTH_USER_MODEL instance or None
+    published_at: datetime
+    contributors: list            # list of AUTH_USER_MODEL, distinct authors of versions in this group
+    contributors_count: int
 
 
 @dataclass(frozen=True)
