@@ -4,12 +4,10 @@ Group Configuration Tests.
 
 
 import json
-from django.test import Client
 from operator import itemgetter
 from unittest.mock import patch
 from edx_toggles.toggles.testutils import override_waffle_flag
 from rest_framework import status
-from rest_framework.test import APIClient
 
 import ddt
 

@@ -11,7 +11,6 @@ from cms.djangoapps.contentstore.utils import get_group_configurations_context
 from cms.djangoapps.contentstore.rest_api.v1.serializers import (
     CourseGroupConfigurationsSerializer,
 )
-from common.djangoapps.student.auth import has_studio_read_access
 from openedx.core.djangoapps.authz.constants import LegacyAuthoringPermission
 from openedx.core.djangoapps.authz.decorators import authz_permission_required
 from openedx.core.lib.api.view_utils import (
@@ -42,7 +41,10 @@ class CourseGroupConfigurationsView(DeveloperErrorViewMixin, APIView):
         },
     )
     @verify_course_exists()
-    @authz_permission_required(authz_permission=COURSES_MANAGE_GROUP_CONFIGURATIONS.identifier, legacy_permission=LegacyAuthoringPermission.READ)
+    @authz_permission_required(
+        authz_permission=COURSES_MANAGE_GROUP_CONFIGURATIONS.identifier,
+        legacy_permission=LegacyAuthoringPermission.READ
+    )
     def get(self, request: Request, course_key: CourseKey):
         """
         Get an object containing course's settings group configurations.
