@@ -1203,7 +1203,7 @@ class CourseEnrollmentsView(DeveloperErrorViewMixin, APIView):
 
         return Response({
             'course_id': str(course_key),
-            'enrollments': enrollment_data,
+            'results': enrollment_data,
             'count': total_count,
             'num_pages': num_pages,
             'current_page': page,
@@ -1297,7 +1297,7 @@ class RoleMembersView(DeveloperErrorViewMixin, APIView):
 
         return Response({
             'course_id': str(course_key),
-            rolename: user_serializer.data,
+            'results': user_serializer.data,
             'count': total_count,
             'num_pages': num_pages,
             'current_page': page,

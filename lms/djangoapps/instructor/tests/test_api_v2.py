@@ -1799,7 +1799,7 @@ class CourseEnrollmentsViewTest(SharedModuleStoreTestCase):
         self.assertEqual(data['count'], 30)
         self.assertEqual(data['num_pages'], 2)
         self.assertEqual(data['current_page'], 1)
-        self.assertEqual(len(data['enrollments']), 20)
+        self.assertEqual(len(data['results']), 20)
 
     def test_custom_pagination(self):
         self.client.force_authenticate(user=self.instructor)
@@ -1807,21 +1807,21 @@ class CourseEnrollmentsViewTest(SharedModuleStoreTestCase):
         data = response.data
         self.assertEqual(data['count'], 30)
         self.assertEqual(data['num_pages'], 3)
-        self.assertEqual(len(data['enrollments']), 10)
+        self.assertEqual(len(data['results']), 10)
 
     def test_second_page(self):
         self.client.force_authenticate(user=self.instructor)
         response = self.client.get(self.url, {'page': 2, 'page_size': 10})
         data = response.data
         self.assertEqual(data['current_page'], 2)
-        self.assertEqual(len(data['enrollments']), 10)
+        self.assertEqual(len(data['results']), 10)
 
     def test_last_page_partial(self):
         self.client.force_authenticate(user=self.instructor)
         response = self.client.get(self.url, {'page': 3, 'page_size': 10})
         data = response.data
         self.assertEqual(data['current_page'], 3)
-        self.assertEqual(len(data['enrollments']), 10)
+        self.assertEqual(len(data['results']), 10)
 
     def test_search_by_username(self):
         self.client.force_authenticate(user=self.instructor)
@@ -1829,7 +1829,7 @@ class CourseEnrollmentsViewTest(SharedModuleStoreTestCase):
         data = response.data
         # Matches student_2, student_20..student_29 = 11
         self.assertEqual(data['count'], 11)
-        for user in data['enrollments']:
+        for user in data['results']:
             self.assertIn('student_2', user['username'])
 
     def test_search_by_email(self):
@@ -1837,21 +1837,21 @@ class CourseEnrollmentsViewTest(SharedModuleStoreTestCase):
         response = self.client.get(self.url, {'search': 'student7@example.com'})
         data = response.data
         self.assertEqual(data['count'], 1)
-        self.assertEqual(data['enrollments'][0]['email'], 'student7@example.com')
+        self.assertEqual(data['results'][0]['email'], 'student7@example.com')
 
     def test_search_case_insensitive(self):
         self.client.force_authenticate(user=self.instructor)
         response = self.client.get(self.url, {'search': 'STUDENT_5'})
         data = response.data
         self.assertEqual(data['count'], 1)
-        self.assertEqual(data['enrollments'][0]['username'], 'student_5')
+        self.assertEqual(data['results'][0]['username'], 'student_5')
 
     def test_search_no_results(self):
         self.client.force_authenticate(user=self.instructor)
         response = self.client.get(self.url, {'search': 'nonexistent'})
         data = response.data
         self.assertEqual(data['count'], 0)
-        self.assertEqual(len(data['enrollments']), 0)
+        self.assertEqual(len(data['results']), 0)
 
     def test_excludes_inactive_enrollments(self):
         self.client.force_authenticate(user=self.instructor)
@@ -1873,7 +1873,7 @@ class CourseEnrollmentsViewTest(SharedModuleStoreTestCase):
         self.client.force_authenticate(user=self.instructor)
         response = self.client.get(self.url, {'page_size': 5})
         data = response.data
-        usernames = [u['username'] for u in data['enrollments']]
+        usernames = [u['username'] for u in data['results']]
         self.assertEqual(usernames, sorted(usernames))
 
     def test_staff_can_access(self):
@@ -1885,19 +1885,19 @@ class CourseEnrollmentsViewTest(SharedModuleStoreTestCase):
     def test_includes_mode_field(self):
         self.client.force_authenticate(user=self.instructor)
         response = self.client.get(self.url, {'page_size': 1})
-        enrollment = response.data['enrollments'][0]
+        enrollment = response.data['results'][0]
         self.assertIn('mode', enrollment)
 
     def test_includes_full_name_field(self):
         self.client.force_authenticate(user=self.instructor)
         response = self.client.get(self.url, {'page_size': 1})
-        enrollment = response.data['enrollments'][0]
+        enrollment = response.data['results'][0]
         self.assertIn('full_name', enrollment)
 
     def test_includes_is_beta_tester_field(self):
         self.client.force_authenticate(user=self.instructor)
         response = self.client.get(self.url, {'page_size': 100})
-        for enrollment in response.data['enrollments']:
+        for enrollment in response.data['results']:
             self.assertIn('is_beta_tester', enrollment)
             self.assertFalse(enrollment['is_beta_tester'])
 
@@ -1910,7 +1910,7 @@ class CourseEnrollmentsViewTest(SharedModuleStoreTestCase):
         response = self.client.get(self.url, {'search': target_user.username})
         data = response.data
         self.assertEqual(data['count'], 1)
-        self.assertTrue(data['enrollments'][0]['is_beta_tester'])
+        self.assertTrue(data['results'][0]['is_beta_tester'])
 
 
 class RoleMembersViewTest(SharedModuleStoreTestCase):
@@ -1968,11 +1968,11 @@ class RoleMembersViewTest(SharedModuleStoreTestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         data = response.data
         self.assertEqual(data['course_id'], str(self.course.id))
-        self.assertIn('beta', data)
+        self.assertIn('results', data)
         self.assertEqual(data['count'], 25)
         self.assertEqual(data['num_pages'], 2)
         self.assertEqual(data['current_page'], 1)
-        self.assertEqual(len(data['beta']), 20)
+        self.assertEqual(len(data['results']), 20)
 
     def test_list_beta_testers_custom_pagination(self):
         self.client.force_authenticate(user=self.instructor)
@@ -1980,20 +1980,20 @@ class RoleMembersViewTest(SharedModuleStoreTestCase):
         data = response.data
         self.assertEqual(data['count'], 25)
         self.assertEqual(data['num_pages'], 3)
-        self.assertEqual(len(data['beta']), 10)
+        self.assertEqual(len(data['results']), 10)
 
     def test_list_beta_testers_last_page(self):
         self.client.force_authenticate(user=self.instructor)
         response = self.client.get(self.url, {'rolename': 'beta', 'page': 3, 'page_size': 10})
         data = response.data
         self.assertEqual(data['current_page'], 3)
-        self.assertEqual(len(data['beta']), 5)
+        self.assertEqual(len(data['results']), 5)
 
     def test_beyond_last_page_empty(self):
         self.client.force_authenticate(user=self.instructor)
         response = self.client.get(self.url, {'rolename': 'beta', 'page': 10, 'page_size': 10})
         data = response.data
-        self.assertEqual(len(data['beta']), 0)
+        self.assertEqual(len(data['results']), 0)
 
     def test_search_by_username(self):
         self.client.force_authenticate(user=self.instructor)
@@ -2001,7 +2001,7 @@ class RoleMembersViewTest(SharedModuleStoreTestCase):
         data = response.data
         # Matches beta_user_1, beta_user_10..beta_user_19 = 11
         self.assertEqual(data['count'], 11)
-        for user in data['beta']:
+        for user in data['results']:
             self.assertIn('beta_user_1', user['username'])
 
     def test_search_by_email(self):
@@ -2009,27 +2009,27 @@ class RoleMembersViewTest(SharedModuleStoreTestCase):
         response = self.client.get(self.url, {'rolename': 'beta', 'search': 'beta5@example.com'})
         data = response.data
         self.assertEqual(data['count'], 1)
-        self.assertEqual(data['beta'][0]['email'], 'beta5@example.com')
+        self.assertEqual(data['results'][0]['email'], 'beta5@example.com')
 
     def test_search_case_insensitive(self):
         self.client.force_authenticate(user=self.instructor)
         response = self.client.get(self.url, {'rolename': 'beta', 'search': 'BETA_USER_3'})
         data = response.data
         self.assertEqual(data['count'], 1)
-        self.assertEqual(data['beta'][0]['username'], 'beta_user_3')
+        self.assertEqual(data['results'][0]['username'], 'beta_user_3')
 
     def test_search_no_results(self):
         self.client.force_authenticate(user=self.instructor)
         response = self.client.get(self.url, {'rolename': 'beta', 'search': 'nonexistent'})
         data = response.data
         self.assertEqual(data['count'], 0)
-        self.assertEqual(len(data['beta']), 0)
+        self.assertEqual(len(data['results']), 0)
 
     def test_list_staff_role(self):
         self.client.force_authenticate(user=self.instructor)
         response = self.client.get(self.url, {'rolename': 'staff'})
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertIn('staff', response.data)
+        self.assertIn('results', response.data)
 
     def test_invalid_page_size(self):
         self.client.force_authenticate(user=self.instructor)
