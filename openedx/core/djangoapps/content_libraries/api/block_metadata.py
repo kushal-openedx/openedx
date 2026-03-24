@@ -7,6 +7,7 @@ from datetime import datetime
 
 from django.utils.translation import gettext as _
 from opaque_keys.edx.locator import LibraryUsageLocatorV2
+from openedx.core.djangoapps.user_api.accounts.image_helpers import get_profile_image_urls_for_user
 from .libraries import (
     library_component_usage_key,
     PublishableItem,
@@ -17,6 +18,7 @@ __all__ = [
     "LibraryXBlockMetadata",
     "LibraryXBlockStaticFile",
     "LibraryComponentDraftHistoryEntry",
+    "LibraryComponentContributor",
     "LibraryComponentPublishHistoryGroup",
 ]
 
@@ -73,10 +75,26 @@ class LibraryComponentDraftHistoryEntry:
     """
     One entry in the draft change history of a library component.
     """
-    changed_by: object       # AUTH_USER_MODEL instance or None
+    changed_by: LibraryComponentContributor | None
     changed_at: datetime
     title: str               # title at time of change
     action: str              # "edited" | "renamed"
+
+
+@dataclass(frozen=True)
+class LibraryComponentContributor:
+    """
+    A contributor in a publish history group, with profile image URLs.
+    """
+    username: str
+    profile_image_urls: dict  # {"full": str, "large": str, "medium": str, "small": str}
+
+    @classmethod
+    def from_user(cls, user, request=None) -> 'LibraryComponentContributor':
+        return cls(
+            username=user.username,
+            profile_image_urls=get_profile_image_urls_for_user(user, request),
+        )
 
 
 @dataclass(frozen=True)
@@ -91,7 +109,7 @@ class LibraryComponentPublishHistoryGroup:
     publish_log_uuid: str
     published_by: object          # AUTH_USER_MODEL instance or None
     published_at: datetime
-    contributors: list            # list of AUTH_USER_MODEL, distinct authors of versions in this group
+    contributors: list[LibraryComponentContributor]  # distinct authors of versions in this group
     contributors_count: int
 
 

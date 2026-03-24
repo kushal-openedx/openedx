@@ -155,7 +155,7 @@ class LibraryComponentDraftHistoryView(APIView):
         """
         key = LibraryUsageLocatorV2.from_string(usage_key_str)
         api.require_permission_for_library_key(key.lib_key, request.user, permissions.CAN_VIEW_THIS_CONTENT_LIBRARY)
-        history = api.get_library_component_draft_history(key)
+        history = api.get_library_component_draft_history(key, request=request)
         return Response(self.serializer_class(history, many=True).data)
 
 
@@ -174,7 +174,7 @@ class LibraryComponentPublishHistoryView(APIView):
         """
         key = LibraryUsageLocatorV2.from_string(usage_key_str)
         api.require_permission_for_library_key(key.lib_key, request.user, permissions.CAN_VIEW_THIS_CONTENT_LIBRARY)
-        history = api.get_library_component_publish_history(key)
+        history = api.get_library_component_publish_history(key, request=request)
         return Response(self.serializer_class(history, many=True).data)
 
 
@@ -194,7 +194,7 @@ class LibraryComponentPublishHistoryEntriesView(APIView):
         key = LibraryUsageLocatorV2.from_string(usage_key_str)
         api.require_permission_for_library_key(key.lib_key, request.user, permissions.CAN_VIEW_THIS_CONTENT_LIBRARY)
         try:
-            entries = api.get_library_component_publish_history_entries(key, publish_log_uuid)
+            entries = api.get_library_component_publish_history_entries(key, publish_log_uuid, request=request)
         except ObjectDoesNotExist as exc:
             raise NotFound(f"No publish event '{publish_log_uuid}' found for this component.") from exc
         return Response(self.serializer_class(entries, many=True).data)

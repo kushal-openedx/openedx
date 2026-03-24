@@ -1027,7 +1027,7 @@ class ContentLibrariesTestCase(ContentLibrariesRestApiTest):
         assert group["published_at"] == publish_time.isoformat().replace("+00:00", "Z")
         assert isinstance(group["publish_log_uuid"], str)
         assert group["contributors_count"] >= 1
-        assert self.user.username in group["contributors"]
+        assert any(c["username"] == self.user.username for c in group["contributors"])
 
     def test_publish_history_multiple_publishes(self):
         """
@@ -1069,7 +1069,7 @@ class ContentLibrariesTestCase(ContentLibrariesRestApiTest):
         assert len(history) == 1
         group = history[0]
         assert group["contributors_count"] >= 1
-        assert self.user.username in group["contributors"]
+        assert any(c["username"] == self.user.username for c in group["contributors"])
 
     def test_publish_history_entries(self):
         """

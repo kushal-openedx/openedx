@@ -181,19 +181,22 @@ class LibraryXBlockMetadataSerializer(PublishableItemSerializer):
     block_type = serializers.CharField(source="usage_key.block_type")
 
 
+class LibraryComponentContributorSerializer(serializers.Serializer):
+    """
+    Serializer for a contributor in a publish history group.
+    """
+    username = serializers.CharField(read_only=True)
+    profile_image_urls = serializers.DictField(child=serializers.CharField(), read_only=True)
+
+
 class LibraryComponentDraftHistoryEntrySerializer(serializers.Serializer):
     """
     Serializer for a single entry in the draft history of a library component.
     """
-    changed_by = serializers.SerializerMethodField()
+    changed_by = LibraryComponentContributorSerializer(allow_null=True, read_only=True)
     changed_at = serializers.DateTimeField(format=DATETIME_FORMAT, read_only=True)
     title = serializers.CharField()
     action = serializers.CharField()
-
-    def get_changed_by(self, obj) -> str | None:
-        if obj.changed_by is None:
-            return None
-        return obj.changed_by.username
 
 
 class LibraryComponentPublishHistoryGroupSerializer(serializers.Serializer):
@@ -203,14 +206,11 @@ class LibraryComponentPublishHistoryGroupSerializer(serializers.Serializer):
     publish_log_uuid = serializers.CharField(read_only=True)
     published_by = serializers.SerializerMethodField()
     published_at = serializers.DateTimeField(format=DATETIME_FORMAT, read_only=True)
-    contributors = serializers.SerializerMethodField()
+    contributors = LibraryComponentContributorSerializer(many=True, read_only=True)
     contributors_count = serializers.IntegerField(read_only=True)
 
     def get_published_by(self, obj) -> str | None:
         return obj.published_by.username if obj.published_by else None
-
-    def get_contributors(self, obj) -> list[str]:
-        return [u.username for u in obj.contributors]
 
 
 class LibraryXBlockTypeSerializer(serializers.Serializer):
