@@ -17,6 +17,7 @@ from typing import Optional, Tuple
 import edx_api_doc_tools as apidocs
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
 from django.utils.decorators import method_decorator
 from django.utils.html import strip_tags
 from django.utils.translation import gettext as _
@@ -52,6 +53,15 @@ from lms.djangoapps.instructor_task.models import ReportStore
 from lms.djangoapps.instructor_task.tasks_helper.utils import upload_csv_file_to_report_store
 from openedx.core.lib.api.view_utils import DeveloperErrorViewMixin
 from openedx.core.lib.courses import get_course_by_id
+from common.djangoapps.student.models import CourseEnrollment
+from lms.djangoapps.certificates.models import (
+    GeneratedCertificate,
+    CertificateAllowlist,
+    CertificateInvalidation,
+    CertificateGenerationHistory,
+)
+from lms.djangoapps.certificates.data import CertificateStatuses
+from lms.djangoapps.certificates import api as certs_api
 from .serializers_v2 import (
     InstructorTaskListSerializer,
     CourseInformationSerializerV2,
@@ -59,6 +69,9 @@ from .serializers_v2 import (
     UnitExtensionSerializer,
     ORASerializer,
     ORASummarySerializer,
+    IssuedCertificateSerializer,
+    CertificateGenerationHistorySerializer,
+    RegenerateCertificatesSerializer,
 )
 from .tools import (
     find_unit,
@@ -1097,3 +1110,514 @@ class ORASummaryView(GenericAPIView):
 
         serializer = self.get_serializer(items)
         return Response(serializer.data)
+
+
+class IssuedCertificatesView(ListAPIView):
+    """
+    View to retrieve issued certificates for a course with allowlist and invalidation details.
+
+    **Example Requests**
+
+        GET /api/instructor/v2/courses/{course_id}/certificates/issued
+        GET /api/instructor/v2/courses/{course_id}/certificates/issued?search=username
+        GET /api/instructor/v2/courses/{course_id}/certificates/issued?filter=received
+        GET /api/instructor/v2/courses/{course_id}/certificates/issued?page=2&page_size=50
+
+    **Response Values**
+
+        {
+            "count": 100,
+            "next": "http://example.com/api/instructor/v2/courses/.../certificates/issued?page=2",
+            "previous": null,
+            "results": [
+                {
+                    "username": "student1",
+                    "email": "student1@example.com",
+                    "enrollment_track": "verified",
+                    "certificate_status": "downloadable",
+                    "special_case": "Exception",
+                    "exception_granted": "January 15, 2024",
+                    "exception_notes": "Medical emergency",
+                    "invalidated_by": null,
+                    "invalidation_date": null
+                },
+                ...
+            ]
+        }
+
+    **Parameters**
+
+        course_id: Course key for the course
+        search (optional): Filter by username or email
+        filter (optional): Filter certificates by category:
+            - "all": All Learners (default)
+            - "received": Received (downloadable certificates)
+            - "not_received": Not Received (not passing, unavailable)
+            - "audit_passing": Audit - Passing
+            - "audit_not_passing": Audit - Not Passing
+            - "error": Error State
+            - "granted_exceptions": Granted Exceptions (allowlisted)
+            - "invalidated": Invalidated
+        page (optional): Page number for pagination
+        page_size (optional): Number of results per page
+
+    **Returns**
+
+        * 200: OK - Returns paginated list of issued certificates
+        * 401: Unauthorized - User is not authenticated
+        * 403: Forbidden - User lacks instructor permissions
+        * 404: Not Found - Course does not exist
+    """
+    permission_classes = (IsAuthenticated, permissions.InstructorPermission)
+    permission_name = permissions.VIEW_DASHBOARD
+    serializer_class = IssuedCertificateSerializer
+
+    def _apply_certificate_status_filter(self, certificates, filter_type, cert_statuses):
+        """Apply status-based filters to certificate queryset."""
+        if filter_type == "received":
+            return certificates.filter(status=cert_statuses.downloadable)
+        elif filter_type == "not_received":
+            return certificates.filter(
+                status__in=[cert_statuses.notpassing, cert_statuses.unavailable]
+            )
+        elif filter_type == "audit_passing":
+            return certificates.filter(status=cert_statuses.audit_passing)
+        elif filter_type == "audit_not_passing":
+            return certificates.filter(status=cert_statuses.audit_notpassing)
+        elif filter_type == "error":
+            return certificates.filter(status=cert_statuses.error)
+        return certificates
+
+    def _get_allowlist_dict(self, course_key, cert_allowlist):
+        """Get allowlist entries as a dictionary keyed by user_id."""
+        allowlist_dict = {}
+        allowlist_entries = cert_allowlist.objects.filter(
+            course_id=course_key,
+            allowlist=True
+        ).select_related('user')
+
+        for entry in allowlist_entries:
+            allowlist_dict[entry.user_id] = {
+                'created': entry.created.isoformat(),
+                'notes': entry.notes or ''
+            }
+        return allowlist_dict
+
+    def _get_invalidation_dict(self, course_key, cert_invalidation):
+        """Get invalidation entries as a dictionary keyed by user_id."""
+        invalidation_dict = {}
+        invalidations = cert_invalidation.objects.filter(
+            generated_certificate__course_id=course_key,
+            active=True
+        ).select_related('generated_certificate__user', 'invalidated_by')
+
+        for inv in invalidations:
+            invalidation_dict[inv.generated_certificate.user_id] = {
+                'invalidated_by': inv.invalidated_by.email,
+                'created': inv.created.isoformat()
+            }
+        return invalidation_dict
+
+    def _build_certificate_result(self, cert, enrollment_dict, allowlist_dict, invalidation_dict):
+        """Build result dictionary for a single certificate."""
+        user = cert.user
+        allowlist_info = allowlist_dict.get(user.id)
+        invalidation_info = invalidation_dict.get(user.id)
+
+        # Determine special case
+        special_case = None
+        if allowlist_info:
+            special_case = "Exception"
+        elif invalidation_info:
+            special_case = "Invalidation"
+
+        return {
+            'username': user.username,
+            'email': user.email,
+            'enrollment_track': enrollment_dict.get(user.id, 'TBD'),
+            'certificate_status': cert.status,
+            'special_case': special_case,
+            'exception_granted': allowlist_info['created'] if allowlist_info else None,
+            'exception_notes': allowlist_info['notes'] if allowlist_info else None,
+            'invalidated_by': invalidation_info['invalidated_by'] if invalidation_info else None,
+            'invalidation_date': invalidation_info['created'] if invalidation_info else None,
+        }
+
+    def get_queryset(self):
+        """
+        Returns the queryset of issued certificates for the course.
+
+        This method returns a Django QuerySet that will be further processed
+        by the list() method to build the final response data.
+        """
+        course_id = self.kwargs["course_id"]
+        course_key = CourseKey.from_string(course_id)
+
+        # Validate that the course exists
+        get_course_by_id(course_key)
+
+        # Get query parameters
+        filter_type = self.request.query_params.get("filter", "all")
+        search = self.request.query_params.get("search", "").strip()
+
+        # Get certificates for the course
+        if filter_type in ['audit_passing', 'audit_not_passing', 'all']:
+            certificates = GeneratedCertificate.objects.filter(
+                course_id=course_key
+            ).select_related('user', 'user__profile')
+        else:
+            certificates = GeneratedCertificate.eligible_certificates.filter(
+                course_id=course_key
+            ).select_related('user', 'user__profile')
+
+        # Apply search filter at database level
+        if search:
+            certificates = certificates.filter(
+                Q(user__username__icontains=search) | Q(user__email__icontains=search)
+            )
+
+        # Debug logging
+        log.debug(
+            f"Certificate query for course {course_key}: "
+            f"found {certificates.count()} certificates, filter_type: {filter_type}"
+        )
+
+        # Apply filter based on filter type
+        certificates = self._apply_certificate_status_filter(certificates, filter_type, CertificateStatuses)
+
+        return certificates
+
+    def list(self, request, *args, **kwargs):
+        """
+        Override list method to process certificates and return paginated results.
+        """
+        course_id = self.kwargs["course_id"]
+        course_key = CourseKey.from_string(course_id)
+
+        # Get the certificate queryset
+        queryset = self.filter_queryset(self.get_queryset())
+
+        # Get query parameters
+        filter_type = self.request.query_params.get("filter", "all")
+
+        # Get related data
+        allowlist_dict = self._get_allowlist_dict(course_key, CertificateAllowlist)
+        invalidation_dict = self._get_invalidation_dict(course_key, CertificateInvalidation)
+
+        # Get enrollment data
+        enrollments = CourseEnrollment.objects.filter(
+            course_id=course_key
+        ).select_related('user')
+        enrollment_dict = {e.user_id: e.mode for e in enrollments}
+
+        # Build result list
+        results = []
+        for cert in queryset:
+            user = cert.user
+
+            # Apply special case filters that can't be done at database level
+            allowlist_info = allowlist_dict.get(user.id)
+            invalidation_info = invalidation_dict.get(user.id)
+
+            if filter_type == "granted_exceptions" and not allowlist_info:
+                continue
+            elif filter_type == "invalidated" and not invalidation_info:
+                continue
+
+            results.append(self._build_certificate_result(
+                cert, enrollment_dict, allowlist_dict, invalidation_dict
+            ))
+
+        # Sort by username
+        results.sort(key=lambda x: x['username'])
+
+        # Apply pagination
+        page = self.paginate_queryset(results)
+        if page is not None:
+            serializer = self.get_serializer(page, many=True)
+            return self.get_paginated_response(serializer.data)
+
+        serializer = self.get_serializer(results, many=True)
+        return Response(serializer.data)
+
+
+class CertificateGenerationHistoryView(ListAPIView):
+    """
+    View to retrieve certificate generation history for a course.
+
+    **Example Requests**
+
+        GET /api/instructor/v2/courses/{course_id}/certificates/generation_history
+        GET /api/instructor/v2/courses/{course_id}/certificates/generation_history?page=2
+
+    **Response Values**
+
+        {
+            "count": 25,
+            "next": "http://example.com/api/instructor/v2/courses/.../certificates/generation_history?page=2",
+            "previous": null,
+            "results": [
+                {
+                    "task_name": "Regenerated",
+                    "date": "January 15, 2024",
+                    "details": "audit not passing states"
+                },
+                {
+                    "task_name": "Generated",
+                    "date": "January 10, 2024",
+                    "details": "For exceptions"
+                },
+                ...
+            ]
+        }
+
+    **Parameters**
+
+        course_id: Course key for the course
+        page (optional): Page number for pagination
+        page_size (optional): Number of results per page
+
+    **Returns**
+
+        * 200: OK - Returns paginated list of certificate generation history
+        * 401: Unauthorized - User is not authenticated
+        * 403: Forbidden - User lacks instructor permissions
+        * 404: Not Found - Course does not exist
+    """
+    permission_classes = (IsAuthenticated, permissions.InstructorPermission)
+    permission_name = permissions.VIEW_DASHBOARD
+    serializer_class = CertificateGenerationHistorySerializer
+
+    def get_queryset(self):
+        """
+        Returns the queryset of certificate generation history.
+
+        This method returns a Django QuerySet that will be further processed
+        by the list() method to build the final response data.
+        """
+        course_id = self.kwargs["course_id"]
+        course_key = CourseKey.from_string(course_id)
+
+        # Validate that the course exists
+        get_course_by_id(course_key)
+
+        # Get generation history
+        history = CertificateGenerationHistory.objects.filter(
+            course_id=course_key
+        ).select_related('generated_by', 'instructor_task').order_by('-created')
+
+        return history
+
+    def _process_history_entry(self, entry):
+        """
+        Process a single certificate generation history entry into a result dictionary.
+
+        Args:
+            entry: CertificateGenerationHistory instance
+
+        Returns:
+            dict: Processed history entry with task_name, date (ISO 8601), and details
+        """
+        # Determine task name
+        task_name = "Regenerated" if entry.is_regeneration else "Generated"
+
+        # Format date in ISO 8601 format for frontend to handle display formatting
+        date = entry.created.isoformat()
+
+        # Get details about what was generated/regenerated
+        details = str(entry.get_certificate_generation_candidates())
+
+        return {
+            'task_name': task_name,
+            'date': date,
+            'details': details,
+        }
+
+    def list(self, request, *args, **kwargs):
+        """
+        Override list method to process history entries and return paginated results.
+        """
+        queryset = self.filter_queryset(self.get_queryset())
+
+        # Build result list
+        results = [self._process_history_entry(entry) for entry in queryset]
+
+        # Apply pagination
+        page = self.paginate_queryset(results)
+        if page is not None:
+            serializer = self.get_serializer(page, many=True)
+            return self.get_paginated_response(serializer.data)
+
+        serializer = self.get_serializer(results, many=True)
+        return Response(serializer.data)
+
+
+@method_decorator(cache_control(no_cache=True, no_store=True, must_revalidate=True), name='dispatch')
+@method_decorator(transaction.non_atomic_requests, name='dispatch')
+class RegenerateCertificatesView(DeveloperErrorViewMixin, APIView):
+    """
+    View to regenerate certificates for a course.
+
+    **Use Cases**
+
+        Regenerate certificates for learners in a course, optionally filtering by certificate status
+        or student set (all learners or allowlisted learners).
+
+    **Example Requests**
+
+        POST /api/instructor/v2/courses/{course_id}/certificates/regenerate
+
+        Request Body:
+        {
+            "statuses": ["downloadable", "notpassing"],
+            "student_set": "all"
+        }
+
+    **Request Body Parameters**
+
+        statuses (optional): List of certificate statuses to regenerate
+        student_set (optional): "all" for all learners, "allowlisted" for allowlisted learners only
+
+    **Response Values**
+
+        {
+            "task_id": "abc-123",
+            "message": "Certificate regeneration task has been started"
+        }
+
+    **Returns**
+
+        * 200: OK - Certificate regeneration task started successfully
+        * 400: Bad Request - Invalid parameters
+        * 401: Unauthorized - User is not authenticated
+        * 403: Forbidden - User lacks instructor permissions
+        * 404: Not Found - Course does not exist
+    """
+    permission_classes = (IsAuthenticated, permissions.InstructorPermission)
+    permission_name = permissions.GIVE_STUDENT_EXTENSION
+
+    @apidocs.schema(
+        parameters=[
+            apidocs.string_parameter(
+                'course_id',
+                apidocs.ParameterLocation.PATH,
+                description="Course key for the course.",
+            ),
+        ],
+        body=RegenerateCertificatesSerializer,
+        responses={
+            200: "Certificate regeneration task started successfully",
+            400: "Invalid parameters provided.",
+            401: "The requesting user is not authenticated.",
+            403: "The requesting user lacks instructor access to the course.",
+            404: "The requested course does not exist.",
+        },
+    )
+    def post(self, request, course_id):
+        """
+        Initiate certificate regeneration for a course.
+        """
+        course_key = CourseKey.from_string(course_id)
+        course = get_course_by_id(course_key)
+
+        serializer = RegenerateCertificatesSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(
+                {'error': serializer.errors},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        statuses = serializer.validated_data.get('statuses', [])
+        student_set = serializer.validated_data.get('student_set', 'all')
+
+        try:
+            # Submit certificate generation/regeneration task
+            if student_set == 'allowlisted':
+                # Generate for allowlisted students only
+                task = task_api.generate_certificates_for_students(
+                    request,
+                    course_key,
+                    student_set='all_allowlisted'
+                )
+            elif statuses:
+                # Regenerate for specified statuses
+                task = task_api.regenerate_certificates(
+                    request,
+                    course_key,
+                    statuses_to_regenerate=statuses
+                )
+            else:
+                # Generate for all students
+                task = task_api.generate_certificates_for_students(
+                    request,
+                    course_key
+                )
+
+            return Response({
+                'task_id': task.task_id,
+                'message': _('Certificate regeneration task has been started')
+            }, status=status.HTTP_200_OK)
+
+        except (AlreadyRunningError, QueueConnectionError) as exc:
+            log.error(f"Error starting certificate regeneration: {exc}")
+            return Response(
+                {'error': str(exc)},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+
+class CertificateConfigView(DeveloperErrorViewMixin, APIView):
+    """
+    View to retrieve certificate configuration for a course.
+
+    **Use Cases**
+
+        Check if certificate generation is enabled for the platform and validate course existence.
+
+    **Example Requests**
+
+        GET /api/instructor/v2/courses/{course_id}/certificates/config
+
+    **Response Values**
+
+        {
+            "enabled": true
+        }
+
+    **Returns**
+
+        * 200: OK - Returns certificate configuration
+        * 401: Unauthorized - User is not authenticated
+        * 403: Forbidden - User lacks instructor permissions
+        * 404: Not Found - Course does not exist
+    """
+    permission_classes = (IsAuthenticated, permissions.InstructorPermission)
+    permission_name = permissions.VIEW_DASHBOARD
+
+    @apidocs.schema(
+        parameters=[
+            apidocs.string_parameter(
+                'course_id',
+                apidocs.ParameterLocation.PATH,
+                description="Course key for the course.",
+            ),
+        ],
+        responses={
+            200: "Returns certificate configuration.",
+            401: "The requesting user is not authenticated.",
+            403: "The requesting user lacks instructor access to the course.",
+            404: "The requested course does not exist.",
+        },
+    )
+    def get(self, request, course_id):
+        """
+        Retrieve certificate configuration.
+        """
+        course_key = CourseKey.from_string(course_id)
+        # Validate that the course exists
+        get_course_by_id(course_key)
+
+        # Check if certificate generation is enabled
+        enabled = certs_api.is_certificate_generation_enabled()
+
+        return Response({'enabled': enabled}, status=status.HTTP_200_OK)
