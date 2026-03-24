@@ -189,14 +189,15 @@ class LibraryComponentContributorSerializer(serializers.Serializer):
     profile_image_urls = serializers.DictField(child=serializers.CharField(), read_only=True)
 
 
-class LibraryComponentDraftHistoryEntrySerializer(serializers.Serializer):
+class LibraryComponentHistoryEntrySerializer(serializers.Serializer):
     """
-    Serializer for a single entry in the draft history of a library component.
+    Serializer for a single entry in the history of a library component.
     """
     changed_by = LibraryComponentContributorSerializer(allow_null=True, read_only=True)
     changed_at = serializers.DateTimeField(format=DATETIME_FORMAT, read_only=True)
-    title = serializers.CharField()
-    action = serializers.CharField()
+    title = serializers.CharField(read_only=True)
+    block_type = serializers.CharField(read_only=True)
+    action = serializers.CharField(read_only=True)
 
 
 class LibraryComponentPublishHistoryGroupSerializer(serializers.Serializer):
@@ -204,8 +205,10 @@ class LibraryComponentPublishHistoryGroupSerializer(serializers.Serializer):
     Serializer for a publish event summary in the publish history of a library component.
     """
     publish_log_uuid = serializers.CharField(read_only=True)
+    title = serializers.CharField(read_only=True)
     published_by = serializers.SerializerMethodField()
     published_at = serializers.DateTimeField(format=DATETIME_FORMAT, read_only=True)
+    block_type = serializers.CharField(read_only=True)
     contributors = LibraryComponentContributorSerializer(many=True, read_only=True)
     contributors_count = serializers.IntegerField(read_only=True)
 

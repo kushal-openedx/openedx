@@ -17,7 +17,7 @@ from .libraries import (
 __all__ = [
     "LibraryXBlockMetadata",
     "LibraryXBlockStaticFile",
-    "LibraryComponentDraftHistoryEntry",
+    "LibraryComponentHistoryEntry",
     "LibraryComponentContributor",
     "LibraryComponentPublishHistoryGroup",
 ]
@@ -71,14 +71,15 @@ class LibraryXBlockMetadata(PublishableItem):
 
 
 @dataclass(frozen=True)
-class LibraryComponentDraftHistoryEntry:
+class LibraryComponentHistoryEntry:
     """
-    One entry in the draft change history of a library component.
+    One entry in the history of a library component.
     """
     changed_by: LibraryComponentContributor | None
     changed_at: datetime
-    title: str               # title at time of change
-    action: str              # "edited" | "renamed"
+    title: str  # title at time of change
+    block_type: str
+    action: str  # "edited" | "renamed"
 
 
 @dataclass(frozen=True)
@@ -107,8 +108,10 @@ class LibraryComponentPublishHistoryGroup:
     previous publish and this one.
     """
     publish_log_uuid: str
-    published_by: object          # AUTH_USER_MODEL instance or None
+    published_by: object  # AUTH_USER_MODEL instance or None
     published_at: datetime
+    title: str  # title at time of publish
+    block_type: str
     contributors: list[LibraryComponentContributor]  # distinct authors of versions in this group
     contributors_count: int
 

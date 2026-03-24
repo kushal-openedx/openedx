@@ -61,7 +61,7 @@ from .exceptions import (
 )
 from .block_metadata import (
     LibraryComponentContributor,
-    LibraryComponentDraftHistoryEntry,
+    LibraryComponentHistoryEntry,
     LibraryComponentPublishHistoryGroup,
     LibraryXBlockMetadata,
     LibraryXBlockStaticFile,
@@ -205,7 +205,7 @@ def get_library_block(usage_key: LibraryUsageLocatorV2, include_collections=Fals
 def get_library_component_draft_history(
     usage_key: LibraryUsageLocatorV2,
     request=None,
-) -> list[LibraryComponentDraftHistoryEntry]:
+) -> list[LibraryComponentHistoryEntry]:
     """
     Return the draft change history for a library component since its last publication,
     ordered from most recent to oldest.
@@ -219,16 +219,17 @@ def get_library_component_draft_history(
 
     records = list(content_api.get_entity_draft_history(component.publishable_entity))
     changed_by_list = _resolve_contributors(
-        (r.draft_change_log.changed_by for r in records), request
+        (record.draft_change_log.changed_by for record in records), request
     )
 
     entries = []
     for record, changed_by in zip(records, changed_by_list):
         version = record.new_version if record.new_version is not None else record.old_version
-        entries.append(LibraryComponentDraftHistoryEntry(
+        entries.append(LibraryComponentHistoryEntry(
             changed_by=changed_by,
             changed_at=record.draft_change_log.changed_at,
             title=version.title if version is not None else "",
+            block_type=record.entity.component.component_type.name,
             action=_resolve_component_change_action(record.old_version, record.new_version),
         ))
     return entries
@@ -306,6 +307,8 @@ def get_library_component_publish_history(
             published_by=pub_record.publish_log.published_by,
             published_at=pub_record.publish_log.published_at,
             contributors=contributors,
+            title=pub_record.new_version.title if pub_record.new_version else "",
+            block_type=pub_record.entity.component.component_type.name,
             contributors_count=len(contributors),
         ))
 
@@ -316,7 +319,7 @@ def get_library_component_publish_history_entries(
     usage_key: LibraryUsageLocatorV2,
     publish_log_uuid: str,
     request=None,
-) -> list[LibraryComponentDraftHistoryEntry]:
+) -> list[LibraryComponentHistoryEntry]:
     """
     Return the individual draft change entries for a specific publish event.
 
@@ -333,17 +336,18 @@ def get_library_component_publish_history_entries(
         component.publishable_entity, publish_log_uuid
     ))
     changed_by_list = _resolve_contributors(
-        (r.draft_change_log.changed_by for r in records), request
+        (record.draft_change_log.changed_by for record in records), request
     )
 
     entries = []
-    for r, changed_by in zip(records, changed_by_list):
-        version = r.new_version if r.new_version is not None else r.old_version
-        entries.append(LibraryComponentDraftHistoryEntry(
+    for record, changed_by in zip(records, changed_by_list):
+        version = record.new_version if record.new_version is not None else record.old_version
+        entries.append(LibraryComponentHistoryEntry(
             changed_by=changed_by,
-            changed_at=r.draft_change_log.changed_at,
+            changed_at=record.draft_change_log.changed_at,
             title=version.title if version is not None else "",
-            action=_resolve_component_change_action(r.old_version, r.new_version),
+            block_type=record.entity.component.component_type.name,
+            action=_resolve_component_change_action(record.old_version, record.new_version),
         ))
     return entries
 

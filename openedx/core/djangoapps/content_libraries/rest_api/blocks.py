@@ -146,7 +146,7 @@ class LibraryComponentDraftHistoryView(APIView):
     """
     View to get the draft change history of a library component.
     """
-    serializer_class = serializers.LibraryComponentDraftHistoryEntrySerializer
+    serializer_class = serializers.LibraryComponentHistoryEntrySerializer
 
     @convert_exceptions
     def get(self, request, usage_key_str):
@@ -184,7 +184,7 @@ class LibraryComponentPublishHistoryEntriesView(APIView):
     """
     View to get the individual draft change entries for a specific publish event.
     """
-    serializer_class = serializers.LibraryComponentDraftHistoryEntrySerializer
+    serializer_class = serializers.LibraryComponentHistoryEntrySerializer
 
     @convert_exceptions
     def get(self, request, usage_key_str, publish_log_uuid):
