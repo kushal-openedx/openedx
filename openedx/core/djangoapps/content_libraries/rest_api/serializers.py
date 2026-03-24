@@ -151,6 +151,7 @@ class PublishableItemSerializer(serializers.Serializer):
     last_draft_created_by = serializers.CharField(read_only=True)
     has_unpublished_changes = serializers.BooleanField(read_only=True)
     created = serializers.DateTimeField(format=DATETIME_FORMAT, read_only=True)
+    created_by = serializers.CharField(read_only=True, allow_null=True)
     modified = serializers.DateTimeField(format=DATETIME_FORMAT, read_only=True)
 
     # When creating a new XBlock in a library, the slug becomes the ID part of
@@ -178,6 +179,41 @@ class LibraryXBlockMetadataSerializer(PublishableItemSerializer):
     Serializer for LibraryXBlockMetadata
     """
     block_type = serializers.CharField(source="usage_key.block_type")
+
+
+class LibraryComponentContributorSerializer(serializers.Serializer):
+    """
+    Serializer for a contributor in a publish history group.
+    """
+    username = serializers.CharField(read_only=True)
+    profile_image_urls = serializers.DictField(child=serializers.CharField(), read_only=True)
+
+
+class LibraryComponentHistoryEntrySerializer(serializers.Serializer):
+    """
+    Serializer for a single entry in the history of a library component.
+    """
+    changed_by = LibraryComponentContributorSerializer(allow_null=True, read_only=True)
+    changed_at = serializers.DateTimeField(format=DATETIME_FORMAT, read_only=True)
+    title = serializers.CharField(read_only=True)
+    block_type = serializers.CharField(read_only=True)
+    action = serializers.CharField(read_only=True)
+
+
+class LibraryComponentPublishHistoryGroupSerializer(serializers.Serializer):
+    """
+    Serializer for a publish event summary in the publish history of a library component.
+    """
+    publish_log_uuid = serializers.CharField(read_only=True)
+    title = serializers.CharField(read_only=True)
+    published_by = serializers.SerializerMethodField()
+    published_at = serializers.DateTimeField(format=DATETIME_FORMAT, read_only=True)
+    block_type = serializers.CharField(read_only=True)
+    contributors = LibraryComponentContributorSerializer(many=True, read_only=True)
+    contributors_count = serializers.IntegerField(read_only=True)
+
+    def get_published_by(self, obj) -> str | None:
+        return obj.published_by.username if obj.published_by else None
 
 
 class LibraryXBlockTypeSerializer(serializers.Serializer):

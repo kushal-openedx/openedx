@@ -77,6 +77,15 @@ urlpatterns = [
             path('assets/', blocks.LibraryBlockAssetListView.as_view()),
             path('assets/<path:file_path>', blocks.LibraryBlockAssetView.as_view()),
             path('publish/', blocks.LibraryBlockPublishView.as_view()),
+            # Get the draft change history for this block
+            path('draft_history/', blocks.LibraryComponentDraftHistoryView.as_view()),
+            # Get the publish history for this block (list of publish events)
+            path('publish_history/', blocks.LibraryComponentPublishHistoryView.as_view()),
+            # Get the draft change entries for a specific publish event (lazy)
+            path(
+                'publish_history/<str:publish_log_uuid>/entries/',
+                blocks.LibraryComponentPublishHistoryEntriesView.as_view()
+            ),
             # Future: discard changes for just this one block
         ])),
         # Containers are Sections, Subsections, and Units

@@ -3,9 +3,11 @@ Content libraries data classes related to XBlocks/Components.
 """
 from __future__ import annotations
 from dataclasses import dataclass
+from datetime import datetime
 
 from django.utils.translation import gettext as _
 from opaque_keys.edx.locator import LibraryUsageLocatorV2
+from openedx.core.djangoapps.user_api.accounts.image_helpers import get_profile_image_urls_for_user
 from .libraries import (
     library_component_usage_key,
     PublishableItem,
@@ -15,6 +17,9 @@ from .libraries import (
 __all__ = [
     "LibraryXBlockMetadata",
     "LibraryXBlockStaticFile",
+    "LibraryComponentHistoryEntry",
+    "LibraryComponentContributor",
+    "LibraryComponentPublishHistoryGroup",
 ]
 
 
@@ -49,6 +54,7 @@ class LibraryXBlockMetadata(PublishableItem):
             usage_key=usage_key,
             display_name=draft.title,
             created=component.created,
+            created_by=component.created_by.username if component.created_by else None,
             modified=draft.created,
             draft_version_num=draft.version_num,
             published_version_num=published.version_num if published else None,
@@ -62,6 +68,52 @@ class LibraryXBlockMetadata(PublishableItem):
             tags_count=tags.get(str(usage_key), 0),
             can_stand_alone=component.publishable_entity.can_stand_alone,
         )
+
+
+@dataclass(frozen=True)
+class LibraryComponentHistoryEntry:
+    """
+    One entry in the history of a library component.
+    """
+    changed_by: LibraryComponentContributor | None
+    changed_at: datetime
+    title: str  # title at time of change
+    block_type: str
+    action: str  # "edited" | "renamed"
+
+
+@dataclass(frozen=True)
+class LibraryComponentContributor:
+    """
+    A contributor in a publish history group, with profile image URLs.
+    """
+    username: str
+    profile_image_urls: dict  # {"full": str, "large": str, "medium": str, "small": str}
+
+    @classmethod
+    def from_user(cls, user, request=None) -> 'LibraryComponentContributor':
+        return cls(
+            username=user.username,
+            profile_image_urls=get_profile_image_urls_for_user(user, request),
+        )
+
+
+@dataclass(frozen=True)
+class LibraryComponentPublishHistoryGroup:
+    """
+    Summary of a publish event for a library component.
+
+    Each instance represents one PublishLogRecord for the component, and
+    includes the set of contributors who authored draft changes between the
+    previous publish and this one.
+    """
+    publish_log_uuid: str
+    published_by: object  # AUTH_USER_MODEL instance or None
+    published_at: datetime
+    title: str  # title at time of publish
+    block_type: str
+    contributors: list[LibraryComponentContributor]  # distinct authors of versions in this group
+    contributors_count: int
 
 
 @dataclass(frozen=True)

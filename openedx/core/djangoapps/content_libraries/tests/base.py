@@ -38,6 +38,9 @@ URL_LIB_RESTORE = URL_PREFIX + 'restore/'  # Restore a library from a learning p
 URL_LIB_RESTORE_GET = URL_LIB_RESTORE + '?{query_params}'  # Get status/result of a library restore task
 URL_LIB_BLOCK = URL_PREFIX + 'blocks/{block_key}/'  # Get data about a block, or delete it
 URL_LIB_BLOCK_PUBLISH = URL_LIB_BLOCK + 'publish/'  # Publish changes from a specified XBlock
+URL_LIB_BLOCK_DRAFT_HISTORY = URL_LIB_BLOCK + 'draft_history/'  # Draft change history for a block
+URL_LIB_BLOCK_PUBLISH_HISTORY = URL_LIB_BLOCK + 'publish_history/'  # Publish event history for a block
+URL_LIB_BLOCK_PUBLISH_HISTORY_ENTRIES = URL_LIB_BLOCK_PUBLISH_HISTORY + '{publish_log_uuid}/entries/'
 URL_LIB_BLOCK_OLX = URL_LIB_BLOCK + 'olx/'  # Get or set the OLX of the specified XBlock
 URL_LIB_BLOCK_ASSETS = URL_LIB_BLOCK + 'assets/'  # List the static asset files of the specified XBlock
 URL_LIB_BLOCK_ASSET_FILE = URL_LIB_BLOCK + 'assets/{file_name}'  # Get, delete, or upload a specific static asset file
@@ -320,6 +323,22 @@ class ContentLibrariesRestApiTest(APITransactionTestCase):
     def _publish_library_block(self, block_key, expect_response=200):
         """ Publish changes from a specified XBlock """
         return self._api('post', URL_LIB_BLOCK_PUBLISH.format(block_key=block_key), None, expect_response)
+
+    def _get_block_draft_history(self, block_key, expect_response=200):
+        """ Get the draft change history for a block since its last publication """
+        return self._api('get', URL_LIB_BLOCK_DRAFT_HISTORY.format(block_key=block_key), None, expect_response)
+
+    def _get_block_publish_history(self, block_key, expect_response=200):
+        """ Get the publish event history for a block """
+        return self._api('get', URL_LIB_BLOCK_PUBLISH_HISTORY.format(block_key=block_key), None, expect_response)
+
+    def _get_block_publish_history_entries(self, block_key, publish_log_uuid, expect_response=200):
+        """ Get the draft change entries for a specific publish event """
+        url = URL_LIB_BLOCK_PUBLISH_HISTORY_ENTRIES.format(
+            block_key=block_key,
+            publish_log_uuid=publish_log_uuid,
+        )
+        return self._api('get', url, None, expect_response)
 
     def _paste_clipboard_content_in_library(self, lib_key, expect_response=200):
         """ Paste's the users clipboard content into Library """

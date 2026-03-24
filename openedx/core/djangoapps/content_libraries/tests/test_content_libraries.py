@@ -890,6 +890,250 @@ class ContentLibrariesTestCase(ContentLibrariesRestApiTest):
             block_types = self._get_library_block_types(lib_id)
             assert [dict(item) for item in block_types] == expected
 
+    def test_draft_history_empty_after_publish(self):
+        """
+        A block with no unpublished changes since its last publish has an empty draft history.
+        """
+        lib = self._create_library(slug="draft-hist-empty", title="Draft History Empty")
+        block = self._add_block_to_library(lib["id"], "problem", "prob1")
+        block_key = block["id"]
+
+        self._publish_library_block(block_key)
+
+        history = self._get_block_draft_history(block_key)
+        assert history == []
+
+    def test_draft_history_shows_unpublished_edits(self):
+        """
+        Draft history contains entries for edits made since the last publication,
+        ordered most-recent-first, with the correct fields.
+        """
+        lib = self._create_library(slug="draft-hist-edits", title="Draft History Edits")
+        block = self._add_block_to_library(lib["id"], "problem", "prob1")
+        block_key = block["id"]
+
+        self._publish_library_block(block_key)
+
+        edit1_time = datetime(2026, 4, 1, 10, 0, 0, tzinfo=timezone.utc)
+        with freeze_time(edit1_time):
+            self._set_library_block_olx(block_key, "<problem><p>edit 1</p></problem>")
+
+        edit2_time = datetime(2026, 4, 2, 10, 0, 0, tzinfo=timezone.utc)
+        with freeze_time(edit2_time):
+            self._set_library_block_olx(block_key, "<problem><p>edit 2</p></problem>")
+
+        history = self._get_block_draft_history(block_key)
+        assert len(history) == 2
+        assert history[0]["changed_at"] == edit2_time.isoformat().replace("+00:00", "Z")
+        assert history[1]["changed_at"] == edit1_time.isoformat().replace("+00:00", "Z")
+        entry = history[0]
+        assert "changed_by" in entry
+        assert "title" in entry
+        assert "action" in entry
+
+    def test_draft_history_action_renamed(self):
+        """
+        When the title changes between versions, the action is 'renamed'.
+        """
+        lib = self._create_library(slug="draft-hist-rename", title="Draft History Rename")
+        block = self._add_block_to_library(lib["id"], "problem", "prob1")
+        block_key = block["id"]
+
+        self._publish_library_block(block_key)
+        self._set_library_block_olx(
+            block_key,
+            '<problem display_name="New Title"><p>content</p></problem>',
+        )
+
+        history = self._get_block_draft_history(block_key)
+        assert len(history) >= 1
+        assert history[0]["action"] == "renamed"
+
+    def test_draft_history_action_edited(self):
+        """
+        When only the content changes (not the title), the action is 'edited'.
+        """
+        lib = self._create_library(slug="draft-hist-edit", title="Draft History Edit")
+        block = self._add_block_to_library(lib["id"], "problem", "prob1")
+        block_key = block["id"]
+
+        self._publish_library_block(block_key)
+        self._set_library_block_olx(block_key, "<problem><p>changed content</p></problem>")
+
+        history = self._get_block_draft_history(block_key)
+        assert len(history) >= 1
+        assert history[0]["action"] == "edited"
+
+    def test_draft_history_cleared_after_publish(self):
+        """
+        After publishing, the draft history resets to empty.
+        """
+        lib = self._create_library(slug="draft-hist-clear", title="Draft History Clear")
+        block = self._add_block_to_library(lib["id"], "problem", "prob1")
+        block_key = block["id"]
+
+        self._publish_library_block(block_key)
+        self._set_library_block_olx(block_key, "<problem><p>unpublished</p></problem>")
+        assert len(self._get_block_draft_history(block_key)) >= 1
+
+        self._publish_library_block(block_key)
+        assert self._get_block_draft_history(block_key) == []
+
+    def test_draft_history_nonexistent_block(self):
+        """
+        Requesting draft history for a non-existent block returns 404.
+        """
+        self._get_block_draft_history("lb:CL-TEST:draft-hist-404:problem:nope", expect_response=404)
+
+    def test_draft_history_permissions(self):
+        """
+        A user without library access receives 403.
+        """
+        lib = self._create_library(slug="draft-hist-auth", title="Draft History Auth")
+        block = self._add_block_to_library(lib["id"], "problem", "prob1")
+        block_key = block["id"]
+        self._set_library_block_olx(block_key, "<problem><p>edit</p></problem>")
+
+        unauthorized = UserFactory.create(username="noauth-draft", password="edx")
+        with self.as_user(unauthorized):
+            self._get_block_draft_history(block_key, expect_response=403)
+
+    def test_publish_history_empty_before_first_publish(self):
+        """
+        A block that has never been published has an empty publish history.
+        """
+        lib = self._create_library(slug="hist-empty", title="History Empty")
+        block = self._add_block_to_library(lib["id"], "problem", "prob1")
+        history = self._get_block_publish_history(block["id"])
+        assert history == []
+
+    def test_publish_history_after_single_publish(self):
+        """
+        After one publish the history contains exactly one group with the
+        correct publisher, timestamp, and contributor.
+        """
+        lib = self._create_library(slug="hist-single", title="History Single")
+        block = self._add_block_to_library(lib["id"], "problem", "prob1")
+        block_key = block["id"]
+
+        publish_time = datetime(2026, 1, 10, 12, 0, 0, tzinfo=timezone.utc)
+        with freeze_time(publish_time):
+            self._publish_library_block(block_key)
+
+        history = self._get_block_publish_history(block_key)
+        assert len(history) == 1
+        group = history[0]
+        assert group["published_by"] == self.user.username
+        assert group["published_at"] == publish_time.isoformat().replace("+00:00", "Z")
+        assert isinstance(group["publish_log_uuid"], str)
+        assert group["contributors_count"] >= 1
+        assert any(c["username"] == self.user.username for c in group["contributors"])
+
+    def test_publish_history_multiple_publishes(self):
+        """
+        Multiple publish events are returned newest-first.
+        """
+        lib = self._create_library(slug="hist-multi", title="History Multi")
+        block = self._add_block_to_library(lib["id"], "problem", "prob1")
+        block_key = block["id"]
+
+        first_publish = datetime(2026, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
+        with freeze_time(first_publish):
+            self._publish_library_block(block_key)
+
+        self._set_library_block_olx(block_key, "<problem><p>v2</p></problem>")
+
+        second_publish = datetime(2026, 2, 1, 0, 0, 0, tzinfo=timezone.utc)
+        with freeze_time(second_publish):
+            self._publish_library_block(block_key)
+
+        history = self._get_block_publish_history(block_key)
+        assert len(history) == 2
+        assert history[0]["published_at"] == second_publish.isoformat().replace("+00:00", "Z")
+        assert history[1]["published_at"] == first_publish.isoformat().replace("+00:00", "Z")
+
+    def test_publish_history_tracks_contributors(self):
+        """
+        Contributors for the first publish include the block creator.
+        Note: set_library_block_olx does not record created_by, so OLX
+        edits are not tracked as contributions.
+        """
+        lib = self._create_library(slug="hist-contrib", title="History Contributors")
+        block = self._add_block_to_library(lib["id"], "problem", "prob1")
+        block_key = block["id"]
+
+        with freeze_time(datetime(2026, 1, 1, tzinfo=timezone.utc)):
+            self._publish_library_block(block_key)
+
+        history = self._get_block_publish_history(block_key)
+        assert len(history) == 1
+        group = history[0]
+        assert group["contributors_count"] >= 1
+        assert any(c["username"] == self.user.username for c in group["contributors"])
+
+    def test_publish_history_entries(self):
+        """
+        The entries endpoint returns the individual draft change records for a publish event.
+        """
+        lib = self._create_library(slug="hist-entries", title="History Entries")
+        block = self._add_block_to_library(lib["id"], "problem", "prob1")
+        block_key = block["id"]
+
+        with freeze_time(datetime(2026, 2, 15, tzinfo=timezone.utc)):
+            self._set_library_block_olx(block_key, "<problem><p>edit 1</p></problem>")
+        with freeze_time(datetime(2026, 2, 20, tzinfo=timezone.utc)):
+            self._set_library_block_olx(block_key, "<problem><p>edit 2</p></problem>")
+
+        with freeze_time(datetime(2026, 3, 1, tzinfo=timezone.utc)):
+            self._publish_library_block(block_key)
+
+        history = self._get_block_publish_history(block_key)
+        assert len(history) == 1
+        publish_log_uuid = history[0]["publish_log_uuid"]
+
+        entries = self._get_block_publish_history_entries(block_key, publish_log_uuid)
+        assert len(entries) >= 1
+        entry = entries[0]
+        assert "changed_by" in entry
+        assert "changed_at" in entry
+        assert "title" in entry
+        assert "action" in entry
+
+    def test_publish_history_entries_unknown_uuid(self):
+        """
+        Requesting entries for a publish_log_uuid unrelated to this component returns 404.
+        """
+        lib = self._create_library(slug="hist-baduid", title="History Bad UUID")
+        block = self._add_block_to_library(lib["id"], "problem", "prob1")
+        block_key = block["id"]
+
+        with freeze_time(datetime(2026, 1, 1, tzinfo=timezone.utc)):
+            self._publish_library_block(block_key)
+
+        fake_uuid = str(uuid.uuid4())
+        self._get_block_publish_history_entries(block_key, fake_uuid, expect_response=404)
+
+    def test_publish_history_nonexistent_block(self):
+        """
+        Requesting publish history for a non-existent block returns 404.
+        """
+        self._get_block_publish_history("lb:CL-TEST:hist-404:problem:nope", expect_response=404)
+
+    def test_publish_history_permissions(self):
+        """
+        A user without library access receives 403.
+        """
+        lib = self._create_library(slug="hist-auth", title="History Auth")
+        block = self._add_block_to_library(lib["id"], "problem", "prob1")
+        block_key = block["id"]
+
+        with freeze_time(datetime(2026, 1, 1, tzinfo=timezone.utc)):
+            self._publish_library_block(block_key)
+
+        unauthorized = UserFactory.create(username="noauth-hist", password="edx")
+        with self.as_user(unauthorized):
+            self._get_block_publish_history(block_key, expect_response=403)
+
 
 class LibraryRestoreViewTestCase(ContentLibrariesRestApiTest):
     """
