@@ -34,12 +34,17 @@ from rest_framework.views import APIView
 from xmodule.modulestore.django import modulestore
 from xmodule.modulestore.exceptions import ItemNotFoundError
 
+from django.db.models import Q
+
+from common.djangoapps.student.models import CourseEnrollment
+from common.djangoapps.student.roles import CourseBetaTesterRole
 from common.djangoapps.util.json_request import JsonResponseBadRequest
 from openedx.core.djangoapps.course_groups.cohorts import is_course_cohorted
 from openedx.core.djangoapps.site_configuration import helpers as configuration_helpers
 
 from lms.djangoapps.courseware.tabs import get_course_tab_list
 from lms.djangoapps.instructor import permissions
+from lms.djangoapps.instructor.access import list_with_level
 from lms.djangoapps.instructor.views.api import _display_unit, get_student_from_identifier
 from lms.djangoapps.instructor.views.instructor_task_helpers import extract_task_features
 from lms.djangoapps.instructor_task import api as task_api
@@ -56,7 +61,10 @@ from .serializers_v2 import (
     InstructorTaskListSerializer,
     CourseInformationSerializerV2,
     BlockDueDateSerializerV2,
+    EnrollmentListRequestSerializerV2,
+    RoleMembersRequestSerializerV2,
     UnitExtensionSerializer,
+    UserSerializerV2,
     ORASerializer,
     ORASummarySerializer,
 )
@@ -1097,3 +1105,200 @@ class ORASummaryView(GenericAPIView):
 
         serializer = self.get_serializer(items)
         return Response(serializer.data)
+
+
+class CourseEnrollmentsView(DeveloperErrorViewMixin, APIView):
+    """
+    **Use Cases**
+
+        List all active enrollments for a course with optional search and pagination.
+
+    **Query Parameters**
+
+        - search: Filter by username, email, first name, or last name
+        - page: Page number (default: 1)
+        - page_size: Number of results per page (default: 20, max: 100)
+    """
+    permission_classes = (IsAuthenticated, permissions.InstructorPermission)
+    permission_name = permissions.VIEW_ENROLLMENTS
+
+    @apidocs.schema(
+        parameters=[
+            apidocs.string_parameter(
+                'course_id',
+                apidocs.ParameterLocation.PATH,
+                description="Course key for the course.",
+            ),
+            apidocs.string_parameter(
+                'search',
+                apidocs.ParameterLocation.QUERY,
+                description="Filter by username, email, first name, or last name.",
+            ),
+            apidocs.string_parameter(
+                'page',
+                apidocs.ParameterLocation.QUERY,
+                description="Page number (default: 1).",
+            ),
+            apidocs.string_parameter(
+                'page_size',
+                apidocs.ParameterLocation.QUERY,
+                description="Number of results per page (default: 20, max: 100).",
+            ),
+        ],
+        responses={
+            200: "Paginated list of active enrollments.",
+            401: "The requesting user is not authenticated.",
+            403: "The requesting user lacks access to the course.",
+        },
+    )
+    def get(self, request, course_id):
+        """
+        List active enrollments for the given course.
+        """
+        course_key = CourseKey.from_string(course_id)
+
+        serializer = EnrollmentListRequestSerializerV2(data=request.query_params)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        search = serializer.validated_data['search'].strip()
+        page = serializer.validated_data['page']
+        page_size = serializer.validated_data['page_size']
+
+        enrollments = CourseEnrollment.objects.filter(
+            course_id=course_key,
+            is_active=True
+        ).select_related('user', 'user__profile').order_by('user__username')
+
+        if search:
+            enrollments = enrollments.filter(
+                Q(user__username__icontains=search)
+                | Q(user__email__icontains=search)
+                | Q(user__first_name__icontains=search)
+                | Q(user__last_name__icontains=search)
+            )
+
+        total_count = enrollments.count()
+        num_pages = (total_count + page_size - 1) // page_size if page_size > 0 else 1
+        start_idx = (page - 1) * page_size
+        end_idx = start_idx + page_size
+        paginated_enrollments = enrollments[start_idx:end_idx]
+
+        # Batch-fetch beta tester user IDs for the course (single query)
+        beta_tester_ids = set(
+            CourseBetaTesterRole(course_key).users_with_role().values_list('id', flat=True)
+        )
+
+        enrollment_data = []
+        for enrollment in paginated_enrollments:
+            user = enrollment.user
+            full_name = getattr(user, 'profile', None) and user.profile.name or ''
+            enrollment_data.append({
+                'username': user.username,
+                'full_name': full_name,
+                'email': user.email,
+                'mode': enrollment.mode,
+                'is_beta_tester': user.id in beta_tester_ids,
+            })
+
+        return Response({
+            'course_id': str(course_key),
+            'results': enrollment_data,
+            'count': total_count,
+            'num_pages': num_pages,
+            'current_page': page,
+        })
+
+
+class RoleMembersView(DeveloperErrorViewMixin, APIView):
+    """
+    **Use Cases**
+
+        List users with a specific role for a course with optional search and pagination.
+
+    **Query Parameters**
+
+        - rolename: Required. One of 'instructor', 'staff', 'beta', 'ccx_coach'
+        - search: Filter by username, email, first name, or last name
+        - page: Page number (default: 1)
+        - page_size: Number of results per page (default: 20, max: 100)
+    """
+    permission_classes = (IsAuthenticated, permissions.InstructorPermission)
+    permission_name = permissions.EDIT_COURSE_ACCESS
+
+    @apidocs.schema(
+        parameters=[
+            apidocs.string_parameter(
+                'course_id',
+                apidocs.ParameterLocation.PATH,
+                description="Course key for the course.",
+            ),
+            apidocs.string_parameter(
+                'rolename',
+                apidocs.ParameterLocation.QUERY,
+                description="Role name: one of 'instructor', 'staff', 'beta', 'ccx_coach'.",
+            ),
+            apidocs.string_parameter(
+                'search',
+                apidocs.ParameterLocation.QUERY,
+                description="Filter by username, email, first name, or last name.",
+            ),
+            apidocs.string_parameter(
+                'page',
+                apidocs.ParameterLocation.QUERY,
+                description="Page number (default: 1).",
+            ),
+            apidocs.string_parameter(
+                'page_size',
+                apidocs.ParameterLocation.QUERY,
+                description="Number of results per page (default: 20, max: 100).",
+            ),
+        ],
+        responses={
+            200: "Paginated list of users with the specified role.",
+            401: "The requesting user is not authenticated.",
+            403: "The requesting user lacks access to the course.",
+        },
+    )
+    def get(self, request, course_id):
+        """
+        List users with the specified role for the given course.
+        """
+        course_key = CourseKey.from_string(course_id)
+
+        serializer = RoleMembersRequestSerializerV2(data=request.query_params)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        rolename = serializer.validated_data['rolename']
+        search = serializer.validated_data['search'].strip()
+        page = serializer.validated_data['page']
+        page_size = serializer.validated_data['page_size']
+
+        users = list_with_level(course_key, rolename)
+
+        if search:
+            search_lower = search.lower()
+            users = [
+                user for user in users
+                if search_lower in user.username.lower()
+                or search_lower in user.email.lower()
+                or search_lower in (user.first_name or '').lower()
+                or search_lower in (user.last_name or '').lower()
+            ]
+
+        total_count = len(users)
+        num_pages = (total_count + page_size - 1) // page_size if page_size > 0 else 1
+        start_idx = (page - 1) * page_size
+        end_idx = start_idx + page_size
+        paginated_users = users[start_idx:end_idx]
+
+        user_serializer = UserSerializerV2(paginated_users, many=True)
+
+        return Response({
+            'course_id': str(course_key),
+            'results': user_serializer.data,
+            'count': total_count,
+            'num_pages': num_pages,
+            'current_page': page,
+        })
