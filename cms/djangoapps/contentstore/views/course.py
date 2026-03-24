@@ -10,7 +10,6 @@ import string
 from typing import Dict
 
 import django.utils
-from ccx_keys.locator import CCXLocator
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
@@ -32,11 +31,16 @@ from edx_django_utils.monitoring import function_trace
 from opaque_keys import InvalidKeyError
 from opaque_keys.edx.keys import CourseKey
 from opaque_keys.edx.locator import BlockUsageLocator
+from openedx.core.djangoapps.authz.decorators import LegacyAuthoringPermission, user_has_course_permission
 from organizations.api import add_organization_course, ensure_organization
 from organizations.exceptions import InvalidOrganizationException
 from rest_framework.exceptions import ValidationError
 from rest_framework.decorators import api_view
+from openedx_authz.api import get_scopes_for_user_and_permission
+from openedx_authz.constants.permissions import COURSES_VIEW_COURSE
+from openedx_authz.api.data import CourseOverviewData
 from openedx.core.lib.api.view_utils import view_auth_classes
+from ccx_keys.locator import CCXLocator
 
 from cms.djangoapps.contentstore.xblock_storage_handlers.view_handlers import create_xblock_info
 from cms.djangoapps.course_creators.views import add_user_with_status_unrequested, get_course_creator_status
@@ -385,7 +389,9 @@ def get_in_process_course_actions(request):
             exclude_args={'state': CourseRerunUIStateManager.State.SUCCEEDED},
             should_display=True,
         )
-        if has_studio_read_access(request.user, course.course_key)
+        if user_has_course_permission(
+            request.user, COURSES_VIEW_COURSE.identifier, course.course_key, LegacyAuthoringPermission.READ
+        )
     ]
 
 
@@ -750,26 +756,193 @@ def course_index(request, course_key):
     return redirect(get_course_outline_url(course_key, block_to_show))
 
 
+def _has_authz_access(course_key, is_staff_user, authz_scopes):
+    """Returns True if the user has access to the course based on authz scopes, False otherwise."""
+    if is_staff_user:
+        return True
+
+    for access in authz_scopes:
+        if access.course_id == course_key:
+            return True
+
+    return False
+
+
+def _has_legacy_access(course_key, is_staff_user, legacy_accesses):
+    """Returns True if the user has access to the course based on legacy accesses, False otherwise."""
+    if is_staff_user:
+        return True
+
+    for access in legacy_accesses:
+        if access.course_id and access.course_id == course_key:
+            return True
+        elif access.org and access.course_id is None and access.org == course_key.org:
+            return True
+
+    return False
+
+
+def _apply_query_filters(request, courses):
+    """Applies all query filters to the given courses queryset.
+    This includes filtering by active/archived status, search query, ordering
+    and any special filters (e.g. CCX courses, template courses). The filters are applied in the following order:
+    1. Active/archived status
+    2. Search query
+    3. Ordering
+    4. Special filters (e.g. CCX courses, template courses)
+    The first 3 filters are applied using queryset methods, while the last filter is applied using a Python filter
+    function since it involves checking the course type (i.e. if it's a CCX course or a template course).
+    """
+
+    def filter_course(course):
+        """
+        Special filters
+        """
+        # CCXs cannot be edited in Studio (aka cms) and should not be shown in this dashboard.
+        include_course = not isinstance(course.id, CCXLocator)
+
+         # TODO remove this condition when templates purged from db
+        include_course = include_course and course.location.course != 'templates'
+
+        return include_course
+
+    search_query, order, active_only, archived_only = get_query_params_if_present(request)
+
+    filtered_courses = get_filtered_and_ordered_courses(
+        courses,
+        active_only,
+        archived_only,
+        search_query,
+        order,
+    )
+    return filter(filter_course, filtered_courses)
+
+
+def _get_candidate_course_keys(request):
+    """
+    Return candidate course keys the user may have access to, combining:
+
+    - Authz scopes:
+    Collects course keys from the user's scopes for the
+    `COURSES_VIEW_COURSE` permission.
+
+    - Legacy access:
+    Collects course keys based on Django group roles
+    (`CourseInstructorRole`, `CourseStaffRole`) and org-level access.
+    If the user has org-level access, all courses within those orgs
+    are included.
+    """
+    user = request.user
+
+    # Authz start --------------------------------------
+    # Recolecting all course keys from authz scopes
+    authz_scopes = get_scopes_for_user_and_permission(
+        user.username,
+        COURSES_VIEW_COURSE.identifier
+    )
+
+    authz_keys = {
+        access.course_key
+        for access in authz_scopes
+        if isinstance(access, CourseOverviewData) and access.course_key
+    }
+    # Authz end -----------------------------------------
+
+    # Legacy start --------------------------------------
+    # Recolecting all course keys from django groups
+    instructor_courses = UserBasedRole(user, CourseInstructorRole.ROLE).courses_with_role()
+
+    with strict_role_checking():
+        staff_courses = UserBasedRole(user, CourseStaffRole.ROLE).courses_with_role()
+
+    group_keys = set()
+    org_accesses = set()
+    legacy_accesses = instructor_courses | staff_courses
+
+    for access in legacy_accesses:
+        if access.course_id is not None:
+            course_key = access.course_id
+            if not isinstance(course_key, CourseKey):
+                # CCX courses cannot be edited in Studio and should not be shown in this dashboard.
+                course_key = CourseKey.from_string(str(course_key))
+            group_keys.add(course_key)
+        elif access.org:
+            org_accesses.add(access.org)
+        else:
+            # No course_id or org is associated with this access.
+            pass
+
+    if org_accesses:
+        # Getting courses from user global orgs
+        all_courses_give_an_org = CourseOverview.get_all_courses(orgs=org_accesses).values_list("id", flat=True)
+        group_keys.update(all_courses_give_an_org)
+    # Legacy end ----------------------------------------
+
+    return authz_keys | group_keys
+
+
 @function_trace('get_courses_accessible_to_user')
 def get_courses_accessible_to_user(request):
     """
-    Try to get all courses by first reversing django groups and fallback to old method if it fails
-    Note: overhead of pymongo reads will increase if getting courses from django groups fails
+    Return courses accessible to the user using a hybrid AuthZ + legacy approach.
 
-    Arguments:
-        request: the request object
+    Flow:
+        1. Determine candidate course keys:
+           - Staff: all courses (full scan).
+           - Non-staff: derived from AuthZ scopes and legacy access.
+
+        2. Single-pass access evaluation:
+           - Use AuthZ or legacy checks per course (based on feature flags).
+           - Collect only accessible course keys.
+
+        3. Batch fetch courses:
+           - Retrieve all valid courses in one query (ordered by creation date).
+
+        4. Apply request-based filters.
+
+    Returns:
+        tuple:
+            - list[CourseOverview]: Accessible courses.
+            - list: In-process course actions (staff only).
     """
-    if GlobalStaff().has_user(request.user):
-        # user has global access so no need to get courses from django groups
-        courses, in_process_course_actions = _accessible_courses_summary_iter(request)
+    user = request.user
+    is_staff_user = GlobalStaff().has_user(user) or user.is_superuser
+    in_process_actions = []
+
+    # Step 1: Determine candidate keys
+    if is_staff_user:
+        # Unavoidable full scan
+        # however, we only fetch the course keys here for the access check,
+        # and defer fetching the full course objects until after filtering by access
+        candidate_keys = CourseOverview.get_all_courses().values_list("id", flat=True)
+        # Compute actions once for staff users since they have access to all courses
+        in_process_actions = get_in_process_course_actions(request)
     else:
-        try:
-            courses, in_process_course_actions = _accessible_courses_list_from_groups(request)
-        except AccessListFallback:
-            # user have some old groups or there was some error getting courses from django groups
-            # so fallback to iterating through all courses
-            courses, in_process_course_actions = _accessible_courses_summary_iter(request)
-    return courses, in_process_course_actions
+        candidate_keys = _get_candidate_course_keys(request)
+
+    # Step 2: Single-pass decision → collect valid keys
+    valid_course_keys = set()
+    for course_key in candidate_keys:
+        if is_staff_user or user_has_course_permission(
+            user,
+            COURSES_VIEW_COURSE.identifier,
+            course_key,
+            LegacyAuthoringPermission.READ,
+        ):
+            valid_course_keys.add(course_key)
+
+    if not valid_course_keys:
+        return [], in_process_actions
+
+    # Step 3: Batch fetch valid courses with a single query, ordered by creation date
+    courses = CourseOverview.get_all_courses(
+        filter_={'id__in': list(valid_course_keys)}
+    ).order_by('created')  # default ordering is by created date
+
+    # Step 4: Apply filters (e.g. search, active/archived status, ordering)
+    courses = _apply_query_filters(request, courses)
+
+    return courses, in_process_actions
 
 
 def _process_courses_list(courses_iter, in_process_course_actions, split_archived=False):
